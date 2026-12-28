@@ -45,7 +45,7 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '5mb' }));
 
 /**
  * Middleware to guarantee Supabase is configured before DB operations.
@@ -96,6 +96,30 @@ function createResourceHandler(table, buildRow, mapRow) {
       await req.supabase.from(table).insert(payload).select().single()
     );
     return res.status(201).json(mapRow(created));
+  });
+}
+
+/**
+ * Shared handler factory for updating resources by UUID in Supabase.
+ */
+function updateResourceHandler(table, resourceName, buildRow, mapRow) {
+  return asyncHandler(async (req, res) => {
+    const { id } = req.params;
+
+    if (!isValidUuid(id)) {
+      return res.status(400).json({ error: `Invalid ${resourceName} ID.` });
+    }
+
+    const payload = buildRow(req.body || {});
+    const updated = assertSupabaseOk(
+      await req.supabase.from(table).update(payload).eq('id', id).select()
+    );
+
+    if (!updated || updated.length === 0) {
+      return res.status(404).json({ error: `${resourceName} not found.` });
+    }
+
+    return res.status(200).json(mapRow(updated[0]));
   });
 }
 
@@ -371,6 +395,13 @@ app.post(
   createResourceHandler('projects', buildProjectRow, mapProject)
 );
 
+app.put(
+  '/api/projects/:id',
+  authenticateAdmin,
+  ensureDB,
+  updateResourceHandler('projects', 'Project', buildProjectRow, mapProject)
+);
+
 app.delete(
   '/api/projects/:id',
   authenticateAdmin,
@@ -383,6 +414,13 @@ app.post(
   authenticateAdmin,
   ensureDB,
   createResourceHandler('certificates', buildCertificateRow, mapCertificate)
+);
+
+app.put(
+  '/api/certificates/:id',
+  authenticateAdmin,
+  ensureDB,
+  updateResourceHandler('certificates', 'Certificate', buildCertificateRow, mapCertificate)
 );
 
 app.delete(
@@ -399,6 +437,13 @@ app.post(
   createResourceHandler('achievements', buildAchievementRow, mapAchievement)
 );
 
+app.put(
+  '/api/achievements/:id',
+  authenticateAdmin,
+  ensureDB,
+  updateResourceHandler('achievements', 'Achievement', buildAchievementRow, mapAchievement)
+);
+
 app.delete(
   '/api/achievements/:id',
   authenticateAdmin,
@@ -407,59 +452,83 @@ app.delete(
 );
 
 /**
- * POST /api/profile
- * Creates or updates the singleton Profile row in Supabase.
+ * POST / PUT /api/profile
+ * Creates or updates the singleton Profile row and siteConfig in Supabase.
  */
-app.post(
-  '/api/profile',
-  authenticateAdmin,
-  ensureDB,
-  asyncHandler(async (req, res) => {
-    const { resumePdfUrl, careerObjective, skills, quote, quoteAuthor } = req.body || {};
-    const updates = {};
+const upsertProfileHandler = asyncHandler(async (req, res) => {
+  const {
+    resumePdfUrl,
+    careerObjective,
+    skills,
+    quote,
+    quoteAuthor,
+    siteConfig,
+  } = req.body || {};
+  const updates = {};
 
-    if (resumePdfUrl !== undefined) {
-      updates.resume_pdf_url = normalizeText(resumePdfUrl);
-    }
-    if (careerObjective !== undefined) {
-      updates.career_objective = normalizeText(careerObjective);
-    }
-    if (quote !== undefined) {
-      updates.quote = normalizeText(quote);
-    }
-    if (quoteAuthor !== undefined) {
-      updates.quote_author = normalizeText(quoteAuthor);
-    }
-    if (skills !== undefined) {
-      if (!Array.isArray(skills)) {
-        return res.status(400).json({
-          error: 'skills must be an array of strings.',
-        });
-      }
-      updates.skills = normalizeStringArray(skills);
-    }
-
-    if (Object.keys(updates).length === 0) {
+  if (resumePdfUrl !== undefined) {
+    updates.resume_pdf_url = normalizeText(resumePdfUrl);
+  }
+  if (careerObjective !== undefined) {
+    updates.career_objective = normalizeText(careerObjective);
+  }
+  if (quote !== undefined) {
+    updates.quote = normalizeText(quote);
+  }
+  if (quoteAuthor !== undefined) {
+    updates.quote_author = normalizeText(quoteAuthor);
+  }
+  if (skills !== undefined) {
+    if (!Array.isArray(skills)) {
       return res.status(400).json({
-        error:
-          'Provide at least one of resumePdfUrl, careerObjective, skills, quote, or quoteAuthor.',
+        error: 'skills must be an array of strings.',
       });
     }
+    updates.skills = normalizeStringArray(skills);
+  }
+  if (siteConfig !== undefined) {
+    if (!siteConfig || typeof siteConfig !== 'object' || Array.isArray(siteConfig)) {
+      return res.status(400).json({
+        error: 'siteConfig must be a JSON object.',
+      });
+    }
+    const existingRes = await req.supabase
+      .from('profile')
+      .select('site_config')
+      .eq('id', 1)
+      .maybeSingle();
+    const existingConfig =
+      existingRes.data &&
+      existingRes.data.site_config &&
+      typeof existingRes.data.site_config === 'object'
+        ? existingRes.data.site_config
+        : {};
+    updates.site_config = { ...existingConfig, ...siteConfig };
+  }
 
-    updates.id = 1;
-    updates.updated_at = new Date().toISOString();
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({
+      error:
+        'Provide at least one of resumePdfUrl, careerObjective, skills, quote, quoteAuthor, or siteConfig.',
+    });
+  }
 
-    const saved = assertSupabaseOk(
-      await req.supabase
-        .from('profile')
-        .upsert(updates, { onConflict: 'id' })
-        .select()
-        .single()
-    );
+  updates.id = 1;
+  updates.updated_at = new Date().toISOString();
 
-    return res.status(200).json(mapProfile(saved));
-  })
-);
+  const saved = assertSupabaseOk(
+    await req.supabase
+      .from('profile')
+      .upsert(updates, { onConflict: 'id' })
+      .select()
+      .single()
+  );
+
+  return res.status(200).json(mapProfile(saved));
+});
+
+app.post('/api/profile', authenticateAdmin, ensureDB, upsertProfileHandler);
+app.put('/api/profile', authenticateAdmin, ensureDB, upsertProfileHandler);
 
 /**
  * GET /api/messages
@@ -478,6 +547,13 @@ app.get(
     );
     return res.status(200).json(rows.map(mapMessage));
   })
+);
+
+app.delete(
+  '/api/messages/:id',
+  authenticateAdmin,
+  ensureDB,
+  deleteResourceHandler('messages', 'Message')
 );
 
 // 404 handler for unknown API endpoints

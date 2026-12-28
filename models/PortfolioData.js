@@ -24,7 +24,7 @@ function isValidUuid(id) {
 }
 
 /**
- * Validates and normalizes an incoming Project payload for Supabase insertion.
+ * Validates and normalizes an incoming Project payload for Supabase insertion/update.
  */
 function buildProjectRow(body = {}) {
   const title = normalizeText(body.title);
@@ -44,7 +44,14 @@ function buildProjectRow(body = {}) {
   return {
     title,
     description,
+    full_title: normalizeText(body.fullTitle),
+    category_label: normalizeText(body.categoryLabel),
+    problem: normalizeText(body.problem),
+    solution: normalizeText(body.solution),
+    key_features: normalizeStringArray(body.keyFeatures),
     tech_stack: normalizeStringArray(body.techStack),
+    impact: normalizeStringArray(body.impact),
+    note: normalizeText(body.note),
     github_link: normalizeText(body.githubLink),
     live_link: normalizeText(body.liveLink),
     category,
@@ -52,7 +59,7 @@ function buildProjectRow(body = {}) {
 }
 
 /**
- * Validates and normalizes an incoming Certificate payload for Supabase insertion.
+ * Validates and normalizes an incoming Certificate payload for Supabase insertion/update.
  */
 function buildCertificateRow(body = {}) {
   const title = normalizeText(body.title);
@@ -79,7 +86,7 @@ function buildCertificateRow(body = {}) {
 }
 
 /**
- * Validates and normalizes an incoming Achievement payload for Supabase insertion.
+ * Validates and normalizes an incoming Achievement payload for Supabase insertion/update.
  */
 function buildAchievementRow(body = {}) {
   const title = normalizeText(body.title);
@@ -132,7 +139,14 @@ function mapProject(row) {
     id: row.id,
     title: row.title,
     description: row.description,
+    fullTitle: row.full_title || '',
+    categoryLabel: row.category_label || '',
+    problem: row.problem || '',
+    solution: row.solution || '',
+    keyFeatures: Array.isArray(row.key_features) ? row.key_features : [],
     techStack: Array.isArray(row.tech_stack) ? row.tech_stack : [],
+    impact: Array.isArray(row.impact) ? row.impact : [],
+    note: row.note || '',
     githubLink: row.github_link || '',
     liveLink: row.live_link || '',
     category: row.category || 'completed',
@@ -186,6 +200,7 @@ function mapProfile(row) {
       skills: [],
       quote: '',
       quoteAuthor: '',
+      siteConfig: {},
     };
   }
   return {
@@ -194,6 +209,8 @@ function mapProfile(row) {
     skills: Array.isArray(row.skills) ? row.skills : [],
     quote: row.quote || '',
     quoteAuthor: row.quote_author || '',
+    siteConfig:
+      row.site_config && typeof row.site_config === 'object' ? row.site_config : {},
   };
 }
 
